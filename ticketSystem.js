@@ -343,10 +343,11 @@ async function createTicketChannel(interaction, type, choice) {
       .setDescription(lines.join('\n'))
       .setColor(typeConfig.color);
 
+    const ticketRow = buildTicketRow(type);
     await channel.send({
       content: `<@&${(choice && choice.pingRoleId) || typeConfig.pingRoleId}> ${user}`,
       embeds: [welcomeEmbed],
-      components: buildTicketRow(type) ? [buildTicketRow(type)] : [],
+      components: ticketRow ? [ticketRow] : [],
     });
 
     await sortTicketChannels(guild);
@@ -365,20 +366,29 @@ async function grantRole(interaction, key) {
   return withTicketLock(interaction, () => processGrant(interaction, key));
 }
 
+// After a public deferReply, errors should only be visible to the staff member who clicked.
+async function denyGrant(interaction, content) {
+  await interaction.deleteReply().catch(() => null);
+  return interaction.followUp({ content, flags: ephemeral });
+}
+
 async function processGrant(interaction, key) {
+  // Acknowledge right away: member fetch + role changes can take longer than Discord's 3s limit.
+  await interaction.deferReply();
+
   const info = parseTicket(interaction.channel);
   if (!info) {
-    return interaction.reply({ content: 'Could not resolve the ticket owner.', flags: ephemeral });
+    return denyGrant(interaction, 'Could not resolve the ticket owner.');
   }
 
   const grant = config.ticketTypes[info.type].grants.find((g) => g.key === key);
   if (!grant) {
-    return interaction.reply({ content: 'This action is not available for this ticket.', flags: ephemeral });
+    return denyGrant(interaction, 'This action is not available for this ticket.');
   }
 
   const member = await interaction.guild.members.fetch(info.ownerId).catch(() => null);
   if (!member) {
-    return interaction.reply({ content: 'The ticket owner is no longer in the server.', flags: ephemeral });
+    return denyGrant(interaction, 'The ticket owner is no longer in the server.');
   }
 
   const addIds = [...(grant.roleIds || [])];
@@ -387,17 +397,11 @@ async function processGrant(interaction, key) {
   }
 
   if (addIds.length && addIds.every((roleId) => member.roles.cache.has(roleId))) {
-    return interaction.reply({
-      content: `${member.displayName} already has the ${grant.name} role.`,
-      flags: ephemeral,
-    });
+    return denyGrant(interaction, `${member.displayName} already has the ${grant.name} role.`);
   }
 
   if (isTicketClosed(interaction.channel)) {
-    return interaction.reply({
-      content: 'This ticket is already closed, so no more roles can be granted.',
-      flags: ephemeral,
-    });
+    return denyGrant(interaction, 'This ticket is already closed, so no more roles can be granted.');
   }
 
   const reason = `Granted by ${interaction.user.tag}`;
@@ -409,10 +413,7 @@ async function processGrant(interaction, key) {
     await member.roles.add(addIds, reason);
   } catch (err) {
     console.error(err);
-    return interaction.reply({
-      content: 'Failed to grant the role. Make sure the bot role is above the role being granted.',
-      flags: ephemeral,
-    });
+    return denyGrant(interaction, 'Failed to grant the role. Make sure the bot role is above the role being granted.');
   }
 
   const grantedEmbed = new EmbedBuilder()
@@ -420,7 +421,7 @@ async function processGrant(interaction, key) {
     .setDescription(`${member} has been given the ${grant.name} role.`)
     .setColor(0x43B581);
 
-  await interaction.reply({ embeds: [grantedEmbed], components: [buildDeleteRow('Delete Ticket')] });
+  await interaction.editReply({ embeds: [grantedEmbed], components: [buildDeleteRow('Delete Ticket')] });
   console.log(`[ticket] ${grant.name} granted to ${member.displayName} by ${interaction.user.tag}, archiving ${interaction.channel.name}`);
 
   try {
@@ -438,7 +439,9 @@ async function processGrant(interaction, key) {
 }
 
 async function closeTicket(channel, options = {}) {
-  const archiveCategory = await channel.guild.channels.fetch(config.archiveCategoryId).catch(() => null);
+  const archiveCategory =
+    channel.guild.channels.cache.get(config.archiveCategoryId) ||
+    (await channel.guild.channels.fetch(config.archiveCategoryId).catch(() => null));
   if (!archiveCategory || archiveCategory.type !== ChannelType.GuildCategory) {
     throw new Error(
       'Archive category not found. Check archiveCategoryId in config.js and make sure the bot can view and manage that category.'
@@ -458,25 +461,36 @@ async function closeTicket(channel, options = {}) {
     }
 
     const botId = channel.client.user.id;
-    for (const overwrite of [...channel.permissionOverwrites.cache.values()]) {
-      if (overwrite.type === OverwriteType.Member && overwrite.id !== botId) {
-        await overwrite.delete('Ticket closed').catch((err) => console.error(err));
-      }
-    }
-
-    await channel.permissionOverwrites
-      .edit(channel.guild.roles.everyone, { ViewChannel: false, SendMessages: false })
-      .catch((err) => console.error(err));
-
     const closedInfo = parseTicket(channel);
     const closedRoleIds = closedInfo
       ? getStaffViewRoleIds(closedInfo.type, getChoiceFromInfo(closedInfo))
       : config.allowedRoleIds;
 
+    // These are independent permission calls, so run them together instead of one by one.
+    const tasks = [];
+
+    for (const overwrite of channel.permissionOverwrites.cache.values()) {
+      if (overwrite.type === OverwriteType.Member && overwrite.id !== botId) {
+        tasks.push(overwrite.delete('Ticket closed'));
+      }
+    }
+
+    tasks.push(
+      channel.permissionOverwrites.edit(channel.guild.roles.everyone, { ViewChannel: false, SendMessages: false })
+    );
+
     for (const roleId of closedRoleIds) {
-      await channel.permissionOverwrites
-        .edit(roleId, { ViewChannel: true, ReadMessageHistory: true, SendMessages: false })
-        .catch((err) => console.error(`Could not update overwrite for role ${roleId}:`, err.message));
+      tasks.push(
+        channel.permissionOverwrites.edit(roleId, {
+          ViewChannel: true,
+          ReadMessageHistory: true,
+          SendMessages: false,
+        })
+      );
+    }
+
+    for (const result of await Promise.allSettled(tasks)) {
+      if (result.status === 'rejected') console.error(result.reason);
     }
 
     await channel.setParent(config.archiveCategoryId, { lockPermissions: false });
@@ -489,15 +503,17 @@ async function closeTicket(channel, options = {}) {
 }
 
 async function deleteTicketChannel(interaction) {
+  await interaction.deferReply({ flags: ephemeral });
+
   if (!isStaff(interaction.member)) {
-    return interaction.reply({ content: 'Only staff can delete ticket channels.', flags: ephemeral });
+    return interaction.editReply({ content: 'Only staff can delete ticket channels.' });
   }
 
   if (!getTicketTypeFromChannel(interaction.channel)) {
-    return interaction.reply({ content: 'This is not a ticket channel.', flags: ephemeral });
+    return interaction.editReply({ content: 'This is not a ticket channel.' });
   }
 
-  await interaction.reply({ content: 'Deleting channel...', flags: ephemeral });
+  await interaction.editReply({ content: 'Deleting channel...' }).catch(() => null);
 
   try {
     await interaction.channel.delete(`Ticket deleted by ${interaction.user.tag}`);
@@ -524,18 +540,21 @@ async function repairTicketAccess(guild) {
 
     const roleIds = getStaffViewRoleIds(info.type, getChoiceFromInfo(info));
 
-    for (const roleId of roleIds) {
+    const missing = roleIds.filter((roleId) => {
       const existing = channel.permissionOverwrites.cache.get(roleId);
-      const hasView = existing && existing.allow.has(PermissionsBitField.Flags.ViewChannel);
-      if (hasView) continue;
+      return !(existing && existing.allow.has(PermissionsBitField.Flags.ViewChannel));
+    });
 
-      await channel.permissionOverwrites
-        .edit(roleId, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true })
-        .then(() => {
-          repaired += 1;
-        })
-        .catch((err) => console.error(`Could not repair access for role ${roleId} in ${channel.name}:`, err.message));
-    }
+    await Promise.all(
+      missing.map((roleId) =>
+        channel.permissionOverwrites
+          .edit(roleId, { ViewChannel: true, SendMessages: true, ReadMessageHistory: true })
+          .then(() => {
+            repaired += 1;
+          })
+          .catch((err) => console.error(`Could not repair access for role ${roleId} in ${channel.name}:`, err.message))
+      )
+    );
   }
 
   if (repaired) console.log(`[ticket] repaired ${repaired} staff access overwrites on open tickets`);
