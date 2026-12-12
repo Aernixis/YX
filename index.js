@@ -1,9 +1,10 @@
 require('dotenv').config();
-const { Client, GatewayIntentBits, Partials, MessageFlags } = require('discord.js');
+const { Client, GatewayIntentBits, Partials, MessageFlags, Options } = require('discord.js');
 const config = require('./config');
 const { sendTicketPanel, handleTicketInteraction, repairTicketAccess } = require('./ticketSystem');
 const { handleLockCommand } = require('./lock');
 const { handleRaidLockCommand } = require('./raidlock');
+const { handleLinkCommand } = require('./roblox');
 const {
   setupAntinuke,
   setAntinukeEnabled,
@@ -20,9 +21,14 @@ const client = new Client({
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildModeration,
-    GatewayIntentBits.GuildWebhooks,
   ],
   partials: [Partials.Channel],
+  // The bot never reads old messages from cache, so don't keep them in memory.
+  makeCache: Options.cacheWithLimits({
+    ...Options.DefaultMakeCacheSettings,
+    MessageManager: 0,
+    ReactionManager: 0,
+  }),
 });
 
 function extractUserId(text) {
@@ -91,7 +97,7 @@ async function handleNukeCommand(message, args) {
   await message.reply(`Antinuke is ${isAntinukeEnabled() ? 'on' : 'off'}.`);
 }
 
-client.once('ready', async () => {
+client.once('clientReady', async () => {
   console.log(`Logged in as ${client.user.tag}`);
   setupAntinuke(client);
 
@@ -107,6 +113,9 @@ client.on('interactionCreate', async (interaction) => {
   try {
     await handleTicketInteraction(interaction);
   } catch (err) {
+    // 10062 = interaction expired (clicked too late), 40060 = already acknowledged.
+    // Nothing useful can be sent back in either case.
+    if (err && (err.code === 10062 || err.code === 40060)) return;
     console.error(err);
     const payload = { content: 'Something went wrong.', flags: MessageFlags.Ephemeral };
     if (interaction.deferred || interaction.replied) {
@@ -138,6 +147,16 @@ client.on('messageCreate', async (message) => {
       await handleLockCommand(message, args, lowered === ',l');
     } catch (err) {
       console.error(err);
+    }
+    return;
+  }
+
+  if (lowered === ',link') {
+    try {
+      await handleLinkCommand(message, args);
+    } catch (err) {
+      console.error(err);
+      await message.reply(`Failed: ${err.message}`).catch(() => null);
     }
     return;
   }
