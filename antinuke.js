@@ -90,6 +90,11 @@ function isPermed(userId) {
   return permedUsers.has(String(userId));
 }
 
+function ruleOn(name) {
+  const rule = config.antinuke.rules[name];
+  return Boolean(enabled && rule && rule.enabled);
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -215,8 +220,13 @@ async function handleRule(ruleName, guild, userId, data) {
   const rule = config.antinuke.rules[ruleName];
   if (!rule || !rule.enabled) return;
 
-  const member = await guild.members.fetch(userId).catch(() => null);
-  if (isWhitelisted(guild, userId, member)) return;
+  // Cheap ID checks first, then only look up the member if role whitelisting is in use.
+  if (isWhitelisted(guild, userId, null)) return;
+  if (config.antinuke.whitelistRoleIds.length) {
+    const member =
+      guild.members.cache.get(userId) || (await guild.members.fetch(userId).catch(() => null));
+    if (isWhitelisted(guild, userId, member)) return;
+  }
 
   const entries = recordAction(ruleName, userId, data);
 
@@ -260,12 +270,26 @@ async function getExecutorId(guild, auditLogType, targetId, attempts = 3) {
   return null;
 }
 
+function pruneActionState() {
+  const now = Date.now();
+  for (const [key, entries] of actionState) {
+    const rule = config.antinuke.rules[key.split(':')[0]];
+    const windowMs = rule ? rule.windowMs : 0;
+    const recent = entries.filter((e) => now - e.timestamp < windowMs);
+    if (recent.length) actionState.set(key, recent);
+    else actionState.delete(key);
+  }
+}
+
 function setupAntinuke(client) {
   botId = client.user.id;
 
+  // Drop expired entries so the map doesn't grow forever.
+  setInterval(pruneActionState, 5 * 60 * 1000).unref();
+
   client.on('guildBanAdd', async (ban) => {
     try {
-      if (!enabled) return;
+      if (!ruleOn('banAdd')) return;
       const executorId = await getExecutorId(ban.guild, AuditLogEvent.MemberBanAdd, ban.user.id);
       if (executorId) await handleRule('banAdd', ban.guild, executorId, { userId: ban.user.id });
     } catch (err) {
@@ -275,7 +299,7 @@ function setupAntinuke(client) {
 
   client.on('guildMemberRemove', async (member) => {
     try {
-      if (!enabled) return;
+      if (!ruleOn('kick')) return;
       const executorId = await getExecutorId(member.guild, AuditLogEvent.MemberKick, member.id, 2);
       if (executorId) await handleRule('kick', member.guild, executorId, { memberId: member.id });
     } catch (err) {
@@ -285,7 +309,7 @@ function setupAntinuke(client) {
 
   client.on('channelDelete', async (channel) => {
     try {
-      if (!enabled) return;
+      if (!ruleOn('channelDelete')) return;
       if (!channel.guild) return;
       const executorId = await getExecutorId(channel.guild, AuditLogEvent.ChannelDelete, channel.id);
       if (!executorId) return;
@@ -314,7 +338,7 @@ function setupAntinuke(client) {
 
   client.on('channelCreate', async (channel) => {
     try {
-      if (!enabled) return;
+      if (!ruleOn('channelCreate')) return;
       if (!channel.guild) return;
       const executorId = await getExecutorId(channel.guild, AuditLogEvent.ChannelCreate, channel.id);
       if (executorId) {
@@ -327,7 +351,7 @@ function setupAntinuke(client) {
 
   client.on('messageCreate', async (message) => {
     try {
-      if (!enabled) return;
+      if (!ruleOn('roleMention')) return;
       if (message.author.bot || !message.guild) return;
       if (message.mentions.roles.size === 0) return;
 
