@@ -220,7 +220,6 @@ async function handleRule(ruleName, guild, userId, data) {
   const rule = config.antinuke.rules[ruleName];
   if (!rule || !rule.enabled) return;
 
-  // Cheap ID checks first, then only look up the member if role whitelisting is in use.
   if (isWhitelisted(guild, userId, null)) return;
   if (config.antinuke.whitelistRoleIds.length) {
     const member =
@@ -284,7 +283,6 @@ function pruneActionState() {
 function setupAntinuke(client) {
   botId = client.user.id;
 
-  // Drop expired entries so the map doesn't grow forever.
   setInterval(pruneActionState, 5 * 60 * 1000).unref();
 
   client.on('guildBanAdd', async (ban) => {
