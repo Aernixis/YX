@@ -366,14 +366,12 @@ async function grantRole(interaction, key) {
   return withTicketLock(interaction, () => processGrant(interaction, key));
 }
 
-// After a public deferReply, errors should only be visible to the staff member who clicked.
 async function denyGrant(interaction, content) {
   await interaction.deleteReply().catch(() => null);
   return interaction.followUp({ content, flags: ephemeral });
 }
 
 async function processGrant(interaction, key) {
-  // Acknowledge right away: member fetch + role changes can take longer than Discord's 3s limit.
   await interaction.deferReply();
 
   const info = parseTicket(interaction.channel);
@@ -466,7 +464,6 @@ async function closeTicket(channel, options = {}) {
       ? getStaffViewRoleIds(closedInfo.type, getChoiceFromInfo(closedInfo))
       : config.allowedRoleIds;
 
-    // These are independent permission calls, so run them together instead of one by one.
     const tasks = [];
 
     for (const overwrite of channel.permissionOverwrites.cache.values()) {
