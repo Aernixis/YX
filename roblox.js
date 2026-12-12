@@ -1,8 +1,5 @@
 const { canUse } = require('./lock');
 
-// Optional: a .ROBLOSECURITY cookie from a throwaway Roblox account.
-// Roblox's presence endpoint only returns the server (gameId) to a logged-in
-// requester, and only if the target's "who can join me" setting allows it.
 const ROBLOX_COOKIE = process.env.ROBLOX_COOKIE;
 
 const DEFAULT_USERNAME = 'poisonsfallen';
@@ -10,8 +7,8 @@ const REQUEST_TIMEOUT_MS = 8000;
 const COOLDOWN_MS = 5000;
 const NAME_CACHE_TTL_MS = 10 * 60 * 1000;
 
-const nameCache = new Map(); // lowercase username -> { user, expires }
-const cooldowns = new Map(); // discord user id -> timestamp of last use
+const nameCache = new Map();
+const cooldowns = new Map();
 let csrfToken = null;
 
 async function getUserByName(username) {
@@ -48,7 +45,7 @@ async function getPresence(userId) {
 
   let res = await send();
   if (res.status === 403 && res.headers.get('x-csrf-token')) {
-    csrfToken = res.headers.get('x-csrf-token'); // Roblox CSRF handshake, reused afterwards
+    csrfToken = res.headers.get('x-csrf-token');
     res = await send();
   }
   if (res.status === 401) {
@@ -64,7 +61,6 @@ async function getPresence(userId) {
 async function handleLinkCommand(message, args) {
   if (!canUse(message)) return;
 
-  // No username given -> use the default. A leading @ is ignored.
   const username = (args[0] || DEFAULT_USERNAME).replace(/^@/, '');
   if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
     await message.reply('Use ,link or ,link followed by a Roblox username.');
@@ -82,7 +78,6 @@ async function handleLinkCommand(message, args) {
   }
 
   const presence = await getPresence(user.id);
-  // userPresenceType: 0 offline, 1 online, 2 in game, 3 in studio
   if (!presence || presence.userPresenceType !== 2) {
     await message.reply(`**${user.name}** is not in a game right now.`);
     return;
