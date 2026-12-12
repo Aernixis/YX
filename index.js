@@ -23,7 +23,6 @@ const client = new Client({
     GatewayIntentBits.GuildModeration,
   ],
   partials: [Partials.Channel],
-  // The bot never reads old messages from cache, so don't keep them in memory.
   makeCache: Options.cacheWithLimits({
     ...Options.DefaultMakeCacheSettings,
     MessageManager: 0,
@@ -113,8 +112,6 @@ client.on('interactionCreate', async (interaction) => {
   try {
     await handleTicketInteraction(interaction);
   } catch (err) {
-    // 10062 = interaction expired (clicked too late), 40060 = already acknowledged.
-    // Nothing useful can be sent back in either case.
     if (err && (err.code === 10062 || err.code === 40060)) return;
     console.error(err);
     const payload = { content: 'Something went wrong.', flags: MessageFlags.Ephemeral };
