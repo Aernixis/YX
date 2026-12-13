@@ -1,5 +1,3 @@
-const { canUse } = require('./lock');
-
 const ROBLOX_COOKIE = process.env.ROBLOX_COOKIE;
 
 const DEFAULT_USERNAME = 'poisonsfallen';
@@ -59,8 +57,6 @@ async function getPresence(userId) {
 }
 
 async function handleLinkCommand(message, args) {
-  if (!canUse(message)) return;
-
   const username = (args[0] || DEFAULT_USERNAME).replace(/^@/, '');
   if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
     await message.reply('Use ,link or ,link followed by a Roblox username.');
