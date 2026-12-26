@@ -5,6 +5,7 @@ const { sendTicketPanel, handleTicketInteraction, repairTicketAccess } = require
 const { handleLockCommand } = require('./lock');
 const { handleRaidLockCommand } = require('./raidlock');
 const { handleLinkCommand } = require('./roblox');
+const { handleDmCommand } = require('./dm');
 const {
   setupAntinuke,
   setAntinukeEnabled,
@@ -135,6 +136,16 @@ client.on('messageCreate', async (message) => {
       await handleNukeCommand(message, args);
     } catch (err) {
       console.error(err);
+    }
+    return;
+  }
+
+  if (lowered === ',dm') {
+    try {
+      await handleDmCommand(message, message.content.trim().slice(command.length).trim());
+    } catch (err) {
+      console.error(err);
+      await message.reply(`Failed: ${err.message}`).catch(() => null);
     }
     return;
   }
