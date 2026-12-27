@@ -215,6 +215,14 @@ const revertHandlers = {
   roleMention: revertRoleMention,
 };
 
+async function removeExtraRole(guild, userId) {
+  const roleId = config.antinuke.removeRoleId;
+  if (!roleId) return;
+  const member = await guild.members.fetch(userId).catch(() => null);
+  if (!member || !member.roles.cache.has(roleId)) return;
+  await member.roles.remove(roleId, 'Antinuke').catch((err) => console.error(err));
+}
+
 async function handleRule(ruleName, guild, userId, data) {
   if (!enabled) return;
   const rule = config.antinuke.rules[ruleName];
@@ -243,6 +251,8 @@ async function handleRule(ruleName, guild, userId, data) {
     if (rule.revert && revertHandlers[ruleName]) {
       await revertHandlers[ruleName](guild, entries);
     }
+
+    await removeExtraRole(guild, userId);
 
     await logToChannel(
       guild,
