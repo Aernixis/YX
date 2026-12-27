@@ -154,7 +154,6 @@ client.on('messageCreate', async (message) => {
       await handleDmCommand(message, message.content.trim().slice(command.length).trim());
     } catch (err) {
       console.error(err);
-      await message.reply(`Failed: ${err.message}`).catch(() => null);
     }
     return;
   }
