@@ -99,14 +99,14 @@ async function handleQueueMessage(message) {
       }
       const target = await message.guild.channels.fetch(config.queue.announceChannelId);
       await target.send({ embeds: list.embeds });
-      await reply(message, `List sent to <#${target.id}>.`);
+      await reply(message, 'sent');
       return true;
     }
 
     if (command === ',clearlist') {
       lines = Array(SIZE).fill(null);
       save();
-      await reply(message, 'The list was cleared.');
+      await reply(message, 'cleared');
     } else if (command === ',remove') {
       const numbers = parseNumbers(args);
       if (!numbers || numbers.length !== 1) {
