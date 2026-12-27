@@ -6,6 +6,7 @@ const { handleLockCommand } = require('./lock');
 const { handleRaidLockCommand } = require('./raidlock');
 const { handleLinkCommand } = require('./roblox');
 const { handleDmCommand } = require('./dm');
+const { handleQueueMessage } = require('./queue');
 const {
   setupAntinuke,
   setAntinukeEnabled,
@@ -126,6 +127,14 @@ client.on('interactionCreate', async (interaction) => {
 
 client.on('messageCreate', async (message) => {
   if (message.author.bot || !message.guild) return;
+
+  try {
+    if (await handleQueueMessage(message)) return;
+  } catch (err) {
+    console.error(err);
+    await message.reply(`Failed: ${err.message}`).catch(() => null);
+    return;
+  }
 
   if (!message.content.startsWith(',')) return;
 
